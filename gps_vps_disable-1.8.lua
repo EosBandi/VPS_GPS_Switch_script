@@ -1,6 +1,6 @@
--- version: 1.7
+-- version: 1.8
 
-local SCRIPT_VERSION = 1.7
+local SCRIPT_VERSION = 1.8
 local GPS1_IDENTIFIER = 0
 local GPS2_IDENTIFIER = 1
 local GPS_ON = true
@@ -13,7 +13,7 @@ local GPS1_FORCED_OFF = false      -- latched states
 local GPS2_FORCED_OFF = false
 
 -- Cutoff parameters for GPS health metrics
-local MIN_NUM_SATS_GPS1 = 16
+local MIN_NUM_SATS_GPS1 = 8
 local MAX_HDOP_GPS1 = 160
 local MAX_HORIZONTAL_ACCURACY_GPS1 = 5
 local MAX_VERTICAL_ACCURACY_GPS1 = 8
@@ -50,6 +50,10 @@ GPS_PRIMARY:init('GPS_PRIMARY')
 -- script
 local AUTO_GPS_DISABLING = Parameter()
 AUTO_GPS_DISABLING:init('SCR_USER1')
+
+-- gcs failsafe time 
+local FS_GCS_TIMEOUT = Parameter()
+FS_GCS_TIMEOUT:init('FS_GCS_TIMEOUT')
 
 -- local DISABLE_GPS_CHANNEL = rc:find_channel_for_option(DISABLE_GPS_RC_OPTION)
 
@@ -126,10 +130,21 @@ end
 
 function disable_gps_if_jammed()
     local current_time = millis()
+    local gcs_fs_timeout = FS_GCS_TIMEOUT:get() * 1000 -- convert to milliseconds
 
     -- The position of the gps disabling switch - this could have been set by the user using the RC switch or by
     -- this script
     local gps_switch_position = rc:get_aux_cached(DISABLE_GPS_RC_OPTION)
+        -- Read the two “LuaScript-x” knobs each cycle
+    local gps1_sw = rc:get_aux_cached(DISABLE_GPS1_RC_OPTION) --  0 / 1 / 2   or  -1 if not configured
+    local gps2_sw = rc:get_aux_cached(DISABLE_GPS2_RC_OPTION)
+
+    -- if we are in gcs failsafe mode, always set the gps_switch_position to 0 (gps enabled)
+    if ( (current_time  - gcs:last_seen()) > (gcs_fs_timeout + 1500) ) then
+        gps_switch_position = 0
+        gps1_sw = 0
+        gps2_sw = 2
+    end
 
     -- Case where user has turned GPS off manually using the RC switch
     if gps_switch_position == 2 and GPS_ON then
@@ -147,16 +162,7 @@ function disable_gps_if_jammed()
         LEAVE_OFF = false
     end
 
-    -- If in QLoiter and no GPS then switch to QHover
-    local current_mode = vehicle:get_mode()
-    if not GPS_ON and current_mode == 19 then
-        gcs:send_text(6, "Setting mode to QHover as no GPS fix")
-        vehicle:set_mode(18)
-    end
 
-    -- Read the two “LuaScript-x” knobs each cycle
-    local gps1_sw = rc:get_aux_cached(DISABLE_GPS1_RC_OPTION) --  0 / 1 / 2   or  -1 if not configured
-    local gps2_sw = rc:get_aux_cached(DISABLE_GPS2_RC_OPTION)
 
 
     GPS1_FORCED_OFF = (gps1_sw == 2) -- HIGH  → OFF
